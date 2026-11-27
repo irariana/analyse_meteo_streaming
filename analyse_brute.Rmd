@@ -1,0 +1,372 @@
+---
+title: "Analyse statistique : Météo et intérêt de recherche pour le streaming en France (2022–2023)"
+author: "Rakotovao Irariana"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+    theme: flatly
+    df_print: paged
+---
+
+## Chargement des données météorologiques
+
+### Source : Open-Meteo — données journalières pour 5 villes françaises
+
+### Période : 2021-2023
+
+```{r}
+Paris      <- read.csv("./Données/open_meteo_paris.csv",      sep=",", dec=".", stringsAsFactors = FALSE)
+Lille      <- read.csv("./Données/open_meteo_lille.csv",      sep=",", dec=".", stringsAsFactors = FALSE)
+Strasbourg <- read.csv("./Données/open_meteo_strasbourg.csv", sep=",", dec=".", stringsAsFactors = FALSE)
+Lyon       <- read.csv("./Données/open_meteo_lyon.csv",       sep=",", dec=".", stringsAsFactors = FALSE)
+Marseille  <- read.csv("./Données/open_meteo_marseille.csv",  sep=",", dec=".", stringsAsFactors = FALSE)
+```
+
+## Chargement des données Google Trends
+
+### Source : Google Trends France - données hebdomadaires
+
+### Netflix représente les plateformes de streaming par abonnement
+
+### YouTube est conservé pour la comparaison formats longs vs courts (sous-question 2)
+
+```{r}
+Netflix <- read.csv("./Données/netflix_google_trends.csv", sep=",", dec=".", stringsAsFactors = FALSE)
+YouTube <- read.csv("./Données/youtube_google_trends.csv", sep=",", dec=".", stringsAsFactors = FALSE)
+
+# Standardisation explicite des noms de colonnes cibles (gestion de la casse Youtube / YouTube)
+names(Netflix)[2] <- "Netflix"
+names(YouTube)[2] <- "YouTube"
+```
+
+## Conversion des dates Google Trends au format Date
+
+```{r}
+Netflix$semaine <- as.Date(as.character(Netflix$semaine))
+YouTube$semaine <- as.Date(as.character(YouTube$semaine))
+```
+
+## Transformation des données météo journalières en semaines
+
+### Open-Meteo renvoie des données journalières
+
+### Google Trends renvoie des données hebdomadaires (semaines débutant le dimanche)
+
+### On regroupe les jours par blocs stricts de 7 jours en partant du 26/12/2021
+
+```{r}
+preparer <- function(df) {
+  df$time    <- as.Date(as.character(df$time))
+  df$semaine <- floor(as.numeric(df$time - as.Date("2021-12-26")) / 7) + 1
+  return(df)
+}
+
+Paris      <- preparer(Paris)
+Lille      <- preparer(Lille)
+Strasbourg <- preparer(Strasbourg)
+Lyon       <- preparer(Lyon)
+Marseille  <- preparer(Marseille)
+```
+
+## Agrégation des données météo par semaine
+
+### On calcule la moyenne journalière sur chaque semaine de 7 jours
+
+```{r}
+agreger <- function(df) {
+  aggregate(
+    cbind(temperature_mean, precipitation_sum, sunshine_duration) ~ semaine,
+    data = df, FUN = mean)
+}
+
+Paris_sem      <- agreger(Paris)
+Lille_sem      <- agreger(Lille)
+Strasbourg_sem <- agreger(Strasbourg)
+Lyon_sem       <- agreger(Lyon)
+Marseille_sem  <- agreger(Marseille)
+```
+
+## Construction de la météo nationale française
+
+### Approximation par moyenne simple des 5 villes
+
+```{r}
+meteo_france <- data.frame(
+  semaine = Paris_sem$semaine,
+
+  temperature = (Paris_sem$temperature_mean +
+                 Lille_sem$temperature_mean +
+                 Strasbourg_sem$temperature_mean +
+                 Lyon_sem$temperature_mean +
+                 Marseille_sem$temperature_mean) / 5,
+
+  precipitation = (Paris_sem$precipitation_sum +
+                   Lille_sem$precipitation_sum +
+                   Strasbourg_sem$precipitation_sum +
+                   Lyon_sem$precipitation_sum +
+                   Marseille_sem$precipitation_sum) / 5,
+
+  soleil = (Paris_sem$sunshine_duration +
+            Lille_sem$sunshine_duration +
+            Strasbourg_sem$sunshine_duration +
+            Lyon_sem$sunshine_duration +
+            Marseille_sem$sunshine_duration) / 5
+)
+```
+
+## Conversion des numéros de semaine en dates réelles
+
+## pour pouvoir fusionner avec les données Google Trends
+
+```{r}
+meteo_france$semaine <- as.Date("2021-12-26") + (meteo_france$semaine - 1) * 7
+```
+
+## Fusion de toutes les données dans un seul dataset
+
+```{r}
+data <- merge(meteo_france, Netflix, by = "semaine")
+data <- merge(data,         YouTube, by = "semaine")
+
+# Tri chronologique garanti avant toute analyse de décalage temporel
+data <- data[order(data$semaine), ]
+```
+
+## Ajout des variables de contrôle
+
+### Ces variables permettent de neutraliser les facteurs non météorologiques
+
+### qui influencent l'intérêt de recherche indépendamment de la météo
+
+### Variable 1 : Vacances scolaires françaises (calendrier inter-zones)
+
+```{r}
+vacances_dates <- as.Date(c(
+  # Hiver 2022
+  "2022-02-06", "2022-02-13", "2022-02-20",
+  # Printemps 2022
+  "2022-04-10", "2022-04-17", "2022-04-24",
+  # Été 2022
+  "2022-07-03", "2022-07-10", "2022-07-17",
+  "2022-07-24", "2022-07-31", "2022-08-07",
+  "2022-08-14", "2022-08-21",
+  # Toussaint 2022
+  "2022-10-23", "2022-10-30",
+  # Noël 2022
+  "2022-12-18", "2022-12-25",
+  # Hiver 2023
+  "2023-02-05", "2023-02-12", "2023-02-19",
+  # Printemps 2023
+  "2023-04-09", "2023-04-16", "2023-04-23",
+  # Été 2023
+  "2023-07-09", "2023-07-16", "2023-07-23",
+  "2023-07-30", "2023-08-06", "2023-08-13",
+  "2023-08-20", "2023-08-27",
+  # Toussaint 2023
+  "2023-10-22", "2023-10-29",
+  # Noël 2023
+  "2023-12-17", "2023-12-24"
+))
+
+data$vacances <- ifelse(data$semaine %in% vacances_dates, 1, 0)
+```
+
+## Variable 2 : Saison
+
+### Permet d'analyser si l'effet météo varie selon la période de l'année
+
+```{r}
+saison <- function(mois) {
+  ifelse(mois %in% c(12, 1, 2), "Hiver",
+  ifelse(mois %in% c(3,  4, 5), "Printemps",
+  ifelse(mois %in% c(6,  7, 8), "Été", "Automne")))
+}
+
+data$saison <- saison(as.numeric(format(data$semaine, "%m")))
+```
+
+## ANALYSE 1 - Statistiques descriptives
+
+### Vue d'ensemble des données avant les calculs
+
+```{r}
+summary(data[, c("temperature", "precipitation", "soleil", "Netflix", "YouTube")])
+```
+
+## ANALYSE 2 - Visualisation temporelle
+
+### Évolution de Netflix et de l'ensoleillement dans le temps
+
+```{r}
+par(mar = c(5, 4, 4, 5))
+plot(data$semaine, data$Netflix,
+     type = "l", col = "steelblue", lwd = 2,
+     ylab = "Indice Netflix", xlab = "",
+     main = "Netflix et ensoleillement : France 2022-2023")
+par(new = TRUE)
+plot(data$semaine, data$soleil,
+     type = "l", col = "darkorange", lwd = 2,
+     axes = FALSE, xlab = "", ylab = "")
+axis(side = 4)
+mtext("Ensoleillement (sec/jour)", side = 4, line = 3)
+legend("topright",
+       legend = c("Netflix", "Ensoleillement"),
+       col    = c("steelblue", "darkorange"), lty = 1, lwd = 2)
+```
+
+## ANALYSE 3 - Nuages de points météo vs Netflix
+
+### Visualisation de la relation entre chaque variable météo et Netflix
+
+```{r}
+par(mfrow = c(1, 3))
+
+plot(data$soleil, data$Netflix,
+     main = "Ensoleillement vs Netflix",
+     xlab = "Ensoleillement (sec/jour)", ylab = "Indice Netflix",
+     col = "darkorange", pch = 16)
+abline(lm(Netflix ~ soleil, data = data), col = "red", lwd = 2)
+
+plot(data$temperature, data$Netflix,
+     main = "Température vs Netflix",
+     xlab = "Température (°C)", ylab = "Indice Netflix",
+     col = "steelblue", pch = 16)
+abline(lm(Netflix ~ temperature, data = data), col = "red", lwd = 2)
+
+plot(data$precipitation, data$Netflix,
+     main = "Précipitations vs Netflix",
+     xlab = "Précipitations (mm)", ylab = "Indice Netflix",
+     col = "darkblue", pch = 16)
+abline(lm(Netflix ~ precipitation, data = data), col = "red", lwd = 2)
+
+par(mfrow = c(1, 1))
+```
+
+## ANALYSE 4 - Matrice de corrélations
+
+### Spearman mesure toute relation monotone ; Pearson mesure la relation linéaire
+
+```{r}
+cor(data[, c("temperature", "precipitation", "soleil", "Netflix", "YouTube")],
+    method = "spearman")
+
+cor(data[, c("temperature", "precipitation", "soleil", "Netflix", "YouTube")],
+    method = "pearson")
+```
+
+## ANALYSE 5 - Tests de significativité (p-values)
+
+### Vérifie que les corrélations observées ne sont pas dues au hasard (seuil : p < 0.05)
+
+```{r}
+cor.test(data$soleil,        data$Netflix, method = "spearman")
+cor.test(data$temperature,   data$Netflix, method = "spearman")
+cor.test(data$precipitation, data$Netflix, method = "spearman")
+cor.test(data$soleil,        data$YouTube, method = "spearman")
+cor.test(data$temperature,   data$YouTube, method = "spearman")
+cor.test(data$precipitation, data$YouTube, method = "spearman")
+```
+
+## ANALYSE 6 - Corrélation avec décalage temporel
+
+### Teste si la météo de la semaine t influence Netflix à t, t+1 ou t+2
+
+```{r}
+n <- nrow(data)
+
+# Effet immédiat (Lag 0)
+cor(data$soleil, data$Netflix, method = "spearman")
+
+# Décalage 1 semaine (Lag 1)
+cor(data$soleil[-n], data$Netflix[-1], method = "spearman")
+
+# Décalage 2 semaines (Lag 2)
+cor(data$soleil[-c(n-1, n)], data$Netflix[-(1:2)], method = "spearman")
+```
+
+## ANALYSE 7 - Régressions linéaires progressives
+
+### Modèle A - ensoleillement seul
+
+```{r}
+modeleA <- lm(Netflix ~ soleil, data = data)
+summary(modeleA)
+```
+
+### Modèle B - météo complète
+
+```{r}
+modeleB <- lm(Netflix ~ temperature + precipitation + soleil, data = data)
+summary(modeleB)
+```
+
+### Modèle C - météo + vacances scolaires
+
+```{r}
+modeleC <- lm(Netflix ~ temperature + precipitation + soleil + vacances, data = data)
+summary(modeleC)
+```
+
+
+## Graphique valeurs réelles vs prédites pour le modèle final
+
+```{r}
+plot(data$Netflix, fitted(modeleC),
+     main = "Valeurs réelles vs valeurs prédites (modèle C)",
+     xlab = "Netflix réel",
+     ylab = "Netflix prédit",
+     col  = "steelblue", pch = 16)
+abline(0, 1, col = "red", lwd = 2)
+```
+
+## ANALYSE 8 - Comparaison Netflix vs YouTube
+
+### Répond à la sous-question 2 : l'effet météo est-il plus fort sur Netflix que sur YouTube ?
+
+```{r}
+modele_youtube <- lm(YouTube ~ temperature + precipitation + soleil + vacances,
+                     data = data)
+summary(modele_youtube)
+
+# Tableau comparatif des R²
+data.frame(
+  Plateforme = c("Netflix (contenus longs)", "YouTube (contenus courts)"),
+  R2 = c(
+    summary(modeleC)$r.squared,
+    summary(modele_youtube)$r.squared
+  )
+)
+```
+
+## ANALYSE 9 - Moyennes par saison et vérification intra-saisonnière
+
+### Vérifie que l'effet météo est inter-saisonnier plutôt qu'intra-saisonnier
+
+```{r}
+aggregate(
+  cbind(Netflix, YouTube, temperature, soleil) ~ saison,
+  data = data, FUN = mean)
+
+# Corrélation de Spearman entre ensoleillement et Netflix à l'intérieur de chaque saison
+by(data, data$saison, function(sous_df) {
+  cor(sous_df$soleil, sous_df$Netflix, method = "spearman")
+})
+```
+
+## ANALYSE 10 - Semaines extrêmes nettoyées
+
+### Exclusion des semaines de vacances pour isoler les semaines extrêmes météorologiques
+
+```{r}
+data_normal <- subset(data, vacances == 0)
+
+top5    <- head(data_normal[order(-data_normal$Netflix), ], 5)
+bottom5 <- head(data_normal[order(data_normal$Netflix),  ], 5)
+
+rbind(
+  Top5_Netflix_eleve  = colMeans(top5[, c("temperature", "precipitation", "soleil")]),
+  Bottom5_Netflix_bas = colMeans(bottom5[, c("temperature", "precipitation", "soleil")])
+)
+```

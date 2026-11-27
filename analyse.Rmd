@@ -1,0 +1,582 @@
+---
+title: "Météo & Streaming en France (2022–2023)"
+subtitle: "Analyse statistique de l'influence météorologique sur l'intérêt de recherche Netflix et YouTube"
+author: "Rakotovao Irariana"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 2
+    number_sections: true
+    code_folding: hide
+    theme: flatly
+    highlight: tango
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo       = TRUE,
+  warning    = FALSE,
+  message    = FALSE,
+  fig.align  = "center",
+  fig.width  = 8.5,
+  fig.height = 4.6,
+  dpi        = 120
+)
+```
+
+```{=html}
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #1f2937;
+    line-height: 1.68;
+    font-size: 15.5px;
+  }
+  h1.title {
+    font-size: 2.15em;
+    font-weight: 700;
+    color: #111827;
+    margin-bottom: 0.25em;
+  }
+  h3.subtitle {
+    font-size: 1.12em;
+    font-weight: 400;
+    color: #4b5563;
+    margin-top: 0;
+    margin-bottom: 1em;
+  }
+  h1, h2 {
+    color: #111827;
+    margin-top: 1.9em;
+    padding-bottom: 0.3em;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  h3 {
+    color: #1f2937;
+    margin-top: 1.4em;
+    font-weight: 600;
+  }
+  .callout {
+    background-color: #f8fafc;
+    border-left: 3.5px solid #1e3a5f;
+    padding: 14px 18px;
+    margin: 18px 0;
+    border-radius: 0 4px 4px 0;
+  }
+  .callout-title {
+    font-weight: 600;
+    color: #1e3a5f;
+    margin-bottom: 4px;
+    display: block;
+  }
+  table {
+    margin-top: 14px;
+    margin-bottom: 20px;
+    font-size: 0.94em;
+  }
+  thead th {
+    background-color: #f3f4f6;
+    color: #111827;
+    border-bottom: 2px solid #d1d5db !important;
+  }
+  .tocify {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+  }
+  .list-group-item.active,
+  .list-group-item.active:hover,
+  .list-group-item.active:focus {
+    background-color: #1e3a5f;
+    border-color: #1e3a5f;
+  }
+  pre {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background-color: #f9fafb;
+  }
+</style>
+```
+
+------------------------------------------------------------------------
+
+# Introduction {.unnumbered}
+
+Quand il fait mauvais dehors, les gens restent chez eux et regardent des séries. Mais est-ce vraiment le cas ? Et si oui, quel facteur météo déclenche réellement ce comportement : la pluie, le froid ou l'absence de soleil ?
+
+::: callout
+[Problématique]{.callout-title} Est-ce qu'une mauvaise météo (pluie, froid, manque d'ensoleillement) stimule réellement l'intérêt pour les plateformes de streaming en France ?
+:::
+
+Pour y répondre, j'ai croisé des relevés météorologiques historiques (**Open-Meteo**) avec des données d'intérêt de recherche pour **Netflix** et **YouTube** en France (**Google Trends**) sur deux années complètes (105 semaines), puis construit plusieurs modèles statistiques progressifs. Le code R est replié par défaut : cliquez sur les boutons **Code** pour consulter chaque étape du traitement.
+
+------------------------------------------------------------------------
+
+# Cadrage scientifique
+
+## Article 1 — Eisinga, Franses & Vergeer (2011)
+
+*« Weather conditions and daily television use in the Netherlands, 1996-2005 »*, *International Journal of Biometeorology*.
+
+Les auteurs analysent 3 653 jours de visionnage TV aux Pays-Bas croisés avec des relevés météo officiels. Ils montrent que le visionnage augmente quand il fait froid et peu ensoleillé, la température et l'ensoleillement étant les deux variables dominantes. Le mécanisme théorique mobilisé est la *mood management theory* : par mauvais temps, les individus compensent leur humeur avec du divertissement.
+
+- **H1 :** L'ensoleillement et la température sont négativement corrélés à Netflix.
+- **H2 :** Les précipitations ont un effet secondaire plus faible que l'ensoleillement.
+- **H3 :** L'effet météo est principalement saisonnier.
+
+## Article 2 — Zong, Kveton et al. (2017)
+
+*« Does Weather Matter? Causal Analysis of TV Logs »*, *WWW'17 Companion*.
+
+À partir de 10 millions d'événements TV en Australie, les auteurs montrent que la pluie n'augmente pas nécessairement le volume total de visionnage, mais modifie plutôt le type de contenu regardé.
+
+- **H4 :** Netflix (contenus longs) sera plus sensible à la météo que YouTube (contenus courts).
+- **H5 :** Les précipitations influencent davantage le type de contenu que le volume.
+- **H6 :** La causalité météo/streaming reste difficile à établir à partir de Google Trends seul.
+
+------------------------------------------------------------------------
+
+# Données et préparation du dataset
+
+Les données proviennent de deux sources principales sur la période du **26 décembre 2021 au 24 décembre 2023** :
+
+- **Open-Meteo (données journalières) :** température moyenne (°C), précipitations (mm) et durée d'ensoleillement (secondes/jour) pour cinq villes françaises (*Paris, Lille, Strasbourg, Lyon, Marseille*), agrégées par blocs stricts de 7 jours alignés sur les semaines Google Trends.
+- **Google Trends France (données hebdomadaires) :** indice d'intérêt de recherche (0 à 100) pour *Netflix* et *YouTube*.
+- **Variables de contrôle :** un indicateur binaire des **vacances scolaires françaises** (calendrier inter-zones) et la **saison** météorologique.
+
+```{r preparation-donnees}
+# 1. Chargement des données météorologiques (5 villes)
+Paris      <- read.csv("./Données/open_meteo_paris.csv",      sep = ",", dec = ".", stringsAsFactors = FALSE)
+Lille      <- read.csv("./Données/open_meteo_lille.csv",      sep = ",", dec = ".", stringsAsFactors = FALSE)
+Strasbourg <- read.csv("./Données/open_meteo_strasbourg.csv", sep = ",", dec = ".", stringsAsFactors = FALSE)
+Lyon       <- read.csv("./Données/open_meteo_lyon.csv",       sep = ",", dec = ".", stringsAsFactors = FALSE)
+Marseille  <- read.csv("./Données/open_meteo_marseille.csv",  sep = ",", dec = ".", stringsAsFactors = FALSE)
+
+# 2. Chargement des données Google Trends
+Netflix <- read.csv("./Données/netflix_google_trends.csv", sep = ",", dec = ".", stringsAsFactors = FALSE)
+YouTube <- read.csv("./Données/youtube_google_trends.csv", sep = ",", dec = ".", stringsAsFactors = FALSE)
+
+names(Netflix)[2] <- "Netflix"
+names(YouTube)[2] <- "YouTube"
+
+Netflix$semaine <- as.Date(as.character(Netflix$semaine))
+YouTube$semaine <- as.Date(as.character(YouTube$semaine))
+
+# 3. Découpage en semaines strictes de 7 jours à partir du 26/12/2021
+preparer <- function(df) {
+  df$time    <- as.Date(as.character(df$time))
+  df$semaine <- floor(as.numeric(df$time - as.Date("2021-12-26")) / 7) + 1
+  return(df)
+}
+
+agreger <- function(df) {
+  aggregate(
+    cbind(temperature_mean, precipitation_sum, sunshine_duration) ~ semaine,
+    data = df, FUN = mean
+  )
+}
+
+Paris_sem      <- agreger(preparer(Paris))
+Lille_sem      <- agreger(preparer(Lille))
+Strasbourg_sem <- agreger(preparer(Strasbourg))
+Lyon_sem       <- agreger(preparer(Lyon))
+Marseille_sem  <- agreger(preparer(Marseille))
+
+# 4. Moyenne nationale simple des 5 villes
+meteo_france <- data.frame(
+  semaine = as.Date("2021-12-26") + (Paris_sem$semaine - 1) * 7,
+  temperature = (Paris_sem$temperature_mean + Lille_sem$temperature_mean +
+                 Strasbourg_sem$temperature_mean + Lyon_sem$temperature_mean +
+                 Marseille_sem$temperature_mean) / 5,
+  precipitation = (Paris_sem$precipitation_sum + Lille_sem$precipitation_sum +
+                   Strasbourg_sem$precipitation_sum + Lyon_sem$precipitation_sum +
+                   Marseille_sem$precipitation_sum) / 5,
+  soleil = (Paris_sem$sunshine_duration + Lille_sem$sunshine_duration +
+            Strasbourg_sem$sunshine_duration + Lyon_sem$sunshine_duration +
+            Marseille_sem$sunshine_duration) / 5
+)
+
+# 5. Fusion et tri chronologique
+data <- merge(meteo_france, Netflix, by = "semaine")
+data <- merge(data, YouTube, by = "semaine")
+data <- data[order(data$semaine), ]
+
+# 6. Variables de contrôle : vacances scolaires et saison
+vacances_dates <- as.Date(c(
+  "2022-02-06", "2022-02-13", "2022-02-20",
+  "2022-04-10", "2022-04-17", "2022-04-24",
+  "2022-07-03", "2022-07-10", "2022-07-17", "2022-07-24",
+  "2022-07-31", "2022-08-07", "2022-08-14", "2022-08-21",
+  "2022-10-23", "2022-10-30",
+  "2022-12-18", "2022-12-25",
+  "2023-02-05", "2023-02-12", "2023-02-19",
+  "2023-04-09", "2023-04-16", "2023-04-23",
+  "2023-07-09", "2023-07-16", "2023-07-23", "2023-07-30",
+  "2023-08-06", "2023-08-13", "2023-08-20", "2023-08-27",
+  "2023-10-22", "2023-10-29",
+  "2023-12-17", "2023-12-24"
+))
+
+data$vacances <- ifelse(data$semaine %in% vacances_dates, 1, 0)
+
+saison <- function(mois) {
+  ifelse(mois %in% c(12, 1, 2), "Hiver",
+  ifelse(mois %in% c(3, 4, 5),  "Printemps",
+  ifelse(mois %in% c(6, 7, 8),  "Été", "Automne")))
+}
+data$saison <- saison(as.numeric(format(data$semaine, "%m")))
+```
+
+Le jeu de données final comporte **`r nrow(data)` observations hebdomadaires** et **`r ncol(data)` colonnes**. Voici un aperçu des premières lignes :
+
+```{r apercu-dataset}
+knitr::kable(
+  head(data, 6),
+  digits  = 2,
+  caption = "Aperçu des 6 premières semaines du dataset fusionné"
+)
+```
+
+------------------------------------------------------------------------
+
+# Statistiques descriptives
+
+```{r stats-descriptives}
+vars <- c("temperature", "precipitation", "soleil", "Netflix", "YouTube")
+
+stats_desc <- data.frame(
+  Variable = c(
+    "Température (°C)",
+    "Précipitations (mm)",
+    "Ensoleillement (sec/jour)",
+    "Indice Netflix",
+    "Indice YouTube"
+  ),
+  Minimum  = sapply(data[vars], min,    na.rm = TRUE),
+  Médiane  = sapply(data[vars], median, na.rm = TRUE),
+  Moyenne  = sapply(data[vars], mean,   na.rm = TRUE),
+  Maximum  = sapply(data[vars], max,    na.rm = TRUE),
+  row.names = NULL
+)
+
+knitr::kable(
+  stats_desc,
+  digits  = 2,
+  caption = "Résumé statistique des variables météo et streaming (2022–2023)"
+)
+```
+
+L'indice **Netflix** présente une amplitude de 52 points (de 48 à 100), confirmant une variabilité marquée, tandis que **YouTube** reste plus stable dans le temps (67 à 100). L'ensoleillement affiche la plus forte amplitude relative (\~1h11/jour en hiver nuageux contre \~14h41/jour en été).
+
+------------------------------------------------------------------------
+
+# Visualisations exploratoires
+
+## Évolution temporelle : Netflix et ensoleillement
+
+```{r plot-temporel}
+par(mar = c(4.5, 4.5, 3.5, 5), bg = "white")
+plot(
+  data$semaine, data$Netflix,
+  type = "l", col = "#1e3a5f", lwd = 2.2,
+  ylab = "Indice Google Trends (Netflix)", xlab = "",
+  main = "Évolution comparée de Netflix et de l'ensoleillement (2022–2023)",
+  bty  = "l", las = 1
+)
+grid(col = "#e5e7eb", lty = 1)
+
+par(new = TRUE)
+plot(
+  data$semaine, data$soleil,
+  type = "l", col = "#d97706", lwd = 2,
+  axes = FALSE, xlab = "", ylab = ""
+)
+axis(side = 4, las = 1, col.axis = "#b45309")
+mtext("Ensoleillement moyen (sec/jour)", side = 4, line = 3.6, col = "#b45309")
+
+legend(
+  "topright",
+  legend = c("Indice Netflix", "Ensoleillement"),
+  col    = c("#1e3a5f", "#d97706"),
+  lty    = 1, lwd = 2.2, bty = "n"
+)
+```
+
+## Nuages de points : variables météo vs Netflix
+
+```{r plot-nuages, fig.height=3.8}
+par(mfrow = c(1, 3), mar = c(4.5, 4.2, 3, 1.5))
+
+plot(
+  data$soleil, data$Netflix,
+  main = "Ensoleillement vs Netflix",
+  xlab = "Ensoleillement (sec/jour)", ylab = "Indice Netflix",
+  col = "#d97706", pch = 16, cex = 0.9, bty = "l", las = 1
+)
+grid(col = "#e5e7eb", lty = 1)
+abline(lm(Netflix ~ soleil, data = data), col = "#991b1b", lwd = 2)
+
+plot(
+  data$temperature, data$Netflix,
+  main = "Température vs Netflix",
+  xlab = "Température (°C)", ylab = "Indice Netflix",
+  col = "#1e3a5f", pch = 16, cex = 0.9, bty = "l", las = 1
+)
+grid(col = "#e5e7eb", lty = 1)
+abline(lm(Netflix ~ temperature, data = data), col = "#991b1b", lwd = 2)
+
+plot(
+  data$precipitation, data$Netflix,
+  main = "Précipitations vs Netflix",
+  xlab = "Précipitations (mm)", ylab = "Indice Netflix",
+  col = "#475569", pch = 16, cex = 0.9, bty = "l", las = 1
+)
+grid(col = "#e5e7eb", lty = 1)
+abline(lm(Netflix ~ precipitation, data = data), col = "#991b1b", lwd = 2)
+
+par(mfrow = c(1, 1))
+```
+
+------------------------------------------------------------------------
+
+# Corrélations et tests de significativité
+
+La corrélation de **Spearman** est utilisée comme méthode principale (relation monotone sans hypothèse de stricte linéarité) et comparée à **Pearson** pour vérifier la cohérence linéaire.
+
+```{r correlations}
+vars_cor <- c("temperature", "precipitation", "soleil", "Netflix", "YouTube")
+
+cor_spearman <- cor(data[, vars_cor], method = "spearman")
+cor_pearson  <- cor(data[, vars_cor], method = "pearson")
+
+tab_cor <- data.frame(
+  `Variable météo`     = c("Température", "Précipitations", "Ensoleillement"),
+  `Netflix (Spearman)` = cor_spearman[1:3, "Netflix"],
+  `Netflix (Pearson)`  = cor_pearson[1:3,  "Netflix"],
+  `YouTube (Spearman)` = cor_spearman[1:3, "YouTube"],
+  `YouTube (Pearson)`  = cor_pearson[1:3,  "YouTube"],
+  check.names = FALSE,
+  row.names   = NULL
+)
+
+knitr::kable(
+  tab_cor,
+  digits  = 3,
+  caption = "Corrélations de Spearman et Pearson entre météo et plateformes"
+)
+```
+
+## Tests de significativité ($p$-values)
+
+```{r tests-significativite}
+t1 <- cor.test(data$soleil,        data$Netflix, method = "spearman")
+t2 <- cor.test(data$temperature,   data$Netflix, method = "spearman")
+t3 <- cor.test(data$precipitation, data$Netflix, method = "spearman")
+t4 <- cor.test(data$soleil,        data$YouTube, method = "spearman")
+t5 <- cor.test(data$temperature,   data$YouTube, method = "spearman")
+t6 <- cor.test(data$precipitation, data$YouTube, method = "spearman")
+
+tab_tests <- data.frame(
+  Test = c(
+    "Ensoleillement ~ Netflix",
+    "Température ~ Netflix",
+    "Précipitations ~ Netflix",
+    "Ensoleillement ~ YouTube",
+    "Température ~ YouTube",
+    "Précipitations ~ YouTube"
+  ),
+  `Rho (Spearman)` = c(t1$estimate, t2$estimate, t3$estimate, t4$estimate, t5$estimate, t6$estimate),
+  `p-value`        = formatC(c(t1$p.value, t2$p.value, t3$p.value, t4$p.value, t5$p.value, t6$p.value), format = "g", digits = 3),
+  `Significatif (p < 0,05)` = ifelse(
+    c(t1$p.value, t2$p.value, t3$p.value, t4$p.value, t5$p.value, t6$p.value) < 0.05,
+    "Oui", "Non"
+  ),
+  check.names = FALSE,
+  row.names   = NULL
+)
+
+knitr::kable(
+  tab_tests,
+  digits  = 3,
+  caption = "Tests de significativité des corrélations de Spearman"
+)
+```
+
+L'ensoleillement est la variable la plus corrélée à Netflix ($p < 0,001$), confirmant **H1**, tandis que les précipitations prises isolément ne sont pas significatives ($p > 0,05$), confirmant **H2**.
+
+------------------------------------------------------------------------
+
+# Effet immédiat ou différé (décalages temporels)
+
+```{r decalage-temporel}
+n <- nrow(data)
+
+tab_lag <- data.frame(
+  Décalage = c("Lag 0 : même semaine", "Lag 1 : 1 semaine après", "Lag 2 : 2 semaines après"),
+  `Corrélation Spearman (Soleil ~ Netflix)` = c(
+    cor(data$soleil, data$Netflix, method = "spearman"),
+    cor(data$soleil[-n], data$Netflix[-1], method = "spearman"),
+    cor(data$soleil[-c(n - 1, n)], data$Netflix[-(1:2)], method = "spearman")
+  ),
+  check.names = FALSE
+)
+
+knitr::kable(
+  tab_lag,
+  digits  = 3,
+  caption = "Corrélation entre ensoleillement et indice Netflix selon le décalage"
+)
+```
+
+La corrélation est maximale en temps réel (**Lag 0**) et décroît progressivement avec le décalage : la météo agit donc principalement durant la semaine où elle survient, avec une décroissance douce liée à l'inertie saisonnière.
+
+------------------------------------------------------------------------
+
+# Modèles de régression linéaire
+
+Trois modèles progressifs sont construits pour évaluer la part de variance expliquée ($R^2$) de l'indice Netflix, puis comparés au même modèle appliqué à YouTube.
+
+```{r regressions-lineaires}
+modeleA        <- lm(Netflix ~ soleil, data = data)
+modeleB        <- lm(Netflix ~ temperature + precipitation + soleil, data = data)
+modeleC        <- lm(Netflix ~ temperature + precipitation + soleil + vacances, data = data)
+modele_youtube <- lm(YouTube ~ temperature + precipitation + soleil + vacances, data = data)
+
+tab_modeles <- data.frame(
+  Modèle = c(
+    "Modèle A : Ensoleillement seul (Netflix)",
+    "Modèle B : Météo complète (Netflix)",
+    "Modèle C : Météo + Vacances (Netflix — final)",
+    "Modèle C appliqué à YouTube"
+  ),
+  `R²` = c(
+    summary(modeleA)$r.squared,
+    summary(modeleB)$r.squared,
+    summary(modeleC)$r.squared,
+    summary(modele_youtube)$r.squared
+  ),
+  `R² ajusté` = c(
+    summary(modeleA)$adj.r.squared,
+    summary(modeleB)$adj.r.squared,
+    summary(modeleC)$adj.r.squared,
+    summary(modele_youtube)$adj.r.squared
+  ),
+  check.names = FALSE
+)
+
+knitr::kable(
+  tab_modeles,
+  digits  = 3,
+  caption = "Comparaison du pouvoir explicatif (R²) des modèles linéaires"
+)
+```
+
+## Détail du modèle final (Modèle C — Netflix)
+
+```{r detail-modeleC}
+knitr::kable(
+  summary(modeleC)$coefficients,
+  digits  = 4,
+  caption = "Coefficients estimés du Modèle C (Netflix ~ météo + vacances scolaires)"
+)
+```
+
+```{r plot-reel-predit}
+par(mar = c(4.5, 4.5, 3.2, 1.5))
+plot(
+  data$Netflix, fitted(modeleC),
+  main = "Valeurs réelles vs valeurs prédites (Modèle C)",
+  xlab = "Indice Netflix réel",
+  ylab = "Indice Netflix prédit",
+  col  = "#1e3a5f", pch = 16, cex = 1, bty = "l", las = 1
+)
+grid(col = "#e5e7eb", lty = 1)
+abline(0, 1, col = "#991b1b", lwd = 2, lty = 2)
+```
+
+L'ajout des vacances scolaires améliore sensiblement le pouvoir explicatif du modèle final, avec un effet indépendant d'environ **+4 points d'indice** pendant les vacances. De plus, le modèle explique mieux **Netflix** (contenus longs) que **YouTube** (contenus courts), confirmant **H4**.
+
+------------------------------------------------------------------------
+
+# Saisonnalité et semaines extrêmes
+
+## Moyennes par saison et vérification intra-saisonnière
+
+```{r analyse-saison}
+tab_saison <- aggregate(
+  cbind(Netflix, YouTube, temperature, soleil) ~ saison,
+  data = data, FUN = mean
+)
+tab_saison <- tab_saison[order(-tab_saison$Netflix), ]
+colnames(tab_saison) <- c("Saison", "Netflix moy.", "YouTube moy.", "Température (°C)", "Ensoleillement (sec/j)")
+
+knitr::kable(
+  tab_saison,
+  digits    = 1,
+  row.names = FALSE,
+  caption   = "Moyennes hebdomadaires par saison"
+)
+
+cor_intra <- sapply(split(data, data$saison), function(sous_df) {
+  cor(sous_df$soleil, sous_df$Netflix, method = "spearman")
+})
+
+knitr::kable(
+  data.frame(Saison = names(cor_intra), `Spearman intra-saison (Soleil ~ Netflix)` = as.numeric(cor_intra), check.names = FALSE),
+  digits  = 3,
+  caption = "Corrélation entre ensoleillement et Netflix à l'intérieur de chaque saison"
+)
+```
+
+L'écart marqué entre l'hiver et le printemps confirme que l'effet météo est avant tout **inter-saisonnier** : c'est l'opposition structurelle entre saisons sombres/froides et saisons lumineuses/chaudes qui porte la corrélation globale.
+
+## Semaines extrêmes (hors vacances scolaires)
+
+```{r semaines-extremes}
+data_normal <- subset(data, vacances == 0)
+
+top5    <- head(data_normal[order(-data_normal$Netflix), ], 5)
+bottom5 <- head(data_normal[order(data_normal$Netflix),  ], 5)
+
+tab_ext <- rbind(
+  `Top 5 semaines Netflix`    = colMeans(top5[,    c("temperature", "precipitation", "soleil")]),
+  `Bottom 5 semaines Netflix` = colMeans(bottom5[, c("temperature", "precipitation", "soleil")])
+)
+colnames(tab_ext) <- c("Température (°C)", "Précipitations (mm)", "Ensoleillement (sec/j)")
+
+knitr::kable(
+  tab_ext,
+  digits  = 2,
+  caption = "Comparaison météo des 5 semaines les plus hautes et les plus basses (hors vacances)"
+)
+```
+
+------------------------------------------------------------------------
+
+# Synthèse et conclusion
+
+::: callout
+[Réponse à la problématique]{.callout-title} Une mauvaise météo stimule l'intérêt de recherche pour le streaming, mais de manière <strong>modeste et sélective</strong>. Le modèle final explique environ <strong>29 %</strong> des variations de l'indice Netflix en France, principalement via l'ensoleillement et la saisonnalité, avec un effet complémentaire des vacances scolaires. Les \~71 % restants relèvent d'autres facteurs tels que les sorties de séries ou les tendances culturelles.
+:::
+
+- **SQ1 (Précipitations et Netflix) :** La pluie prise isolément n'a pas d'effet statistiquement significatif ; c'est le manque d'ensoleillement qui domine.
+- **SQ2 (Netflix vs YouTube) :** L'influence météo est nettement plus marquée sur Netflix (contenus longs et immersifs) que sur YouTube (contenus courts).
+- **SQ3 (Froid vs pluie) :** L'ensoleillement reste le facteur le plus stable ; la température, fortement corrélée au soleil, est difficile à dissocier statistiquement dans le modèle multivarié.
+
+## Limites de l'étude
+
+- **Proxy de recherche :** Google Trends mesure l'intérêt de recherche, pas directement le temps de visionnage réel.
+- **Couverture géographique et scolaire :** Moyenne simple de 5 villes et calendrier inter-zones agrégé.
+- **Variables omises :** Les sorties de séries populaires et événements culturels ne sont pas intégrés au modèle.
+- **Fenêtre temporelle :** Une période de 2 ans offre moins de recul que les 10 années étudiées par Eisinga et al. (2011).
+
+------------------------------------------------------------------------
+
+# Références {.unnumbered}
+
+1.  Eisinga, R., Franses, P. H., & Vergeer, M. (2011). *Weather conditions and daily television use in the Netherlands, 1996-2005*. International Journal of Biometeorology, 55(4), 555–564.
+2.  Zong, B., Kveton, B., Wen, Z., Ghavamzadeh, M., & Valko, M. (2017). *Does Weather Matter? Causal Analysis of TV Logs*. Proceedings of the 26th International Conference on World Wide Web Companion (WWW'17 Companion), 959–960.
